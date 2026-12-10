@@ -1,8 +1,10 @@
-import requests
+import shutil
+from datetime import date, timedelta
+from pathlib import Path
+
 import pandas as pd
 import pygeohash as pgh
-import shutil
-from pathlib import Path
+import requests
 
 LOCATIONS = {
     "kathmandu": (27.7172, 85.3240),
@@ -13,14 +15,14 @@ LOCATIONS = {
 }
 
 
-def fetch_location(name, lat, lon):
+def fetch_location(name, lat, lon, start_date, end_date):
     url = "https://api.open-meteo.com/v1/forecast"
     params = {
         "latitude": lat,
         "longitude": lon,
         "hourly": "temperature_2m,relative_humidity_2m",
-        "past_days": 2,
-        "forecast_days": 1,
+        "start_date": start_date,
+        "end_date": end_date,
         "timezone": "UTC",
     }
     response = requests.get(url, params=params, timeout=30)
@@ -35,8 +37,15 @@ def fetch_location(name, lat, lon):
     return df
 
 
-def fetch_all():
-    frames = [fetch_location(n, lat, lon) for n, (lat, lon) in LOCATIONS.items()]
+def fetch_all(start_date=None, end_date=None):
+    # Default: the last 3 days, ending today
+    end_date = end_date or str(date.today())
+    start_date = start_date or str(date.today() - timedelta(days=2))
+
+    frames = [
+        fetch_location(n, lat, lon, start_date, end_date)
+        for n, (lat, lon) in LOCATIONS.items()
+    ]
     return pd.concat(frames, ignore_index=True)
 
 
@@ -44,10 +53,11 @@ def save_catalog(df, path="data/catalog"):
     df = df.copy()
     df["date"] = df["time"].dt.date.astype(str)
 
-    # Remove the old output so a rerun doesn't create duplicates.
-    # We will make this smarter (per-day overwrite) later.
-    if Path(path).exists():
-        shutil.rmtree(path)
+    # Replace only the dates present in this batch, so other days are untouched
+    for day in df["date"].unique():
+        partition = Path(path) / f"date={day}"
+        if partition.exists():
+            shutil.rmtree(partition)
 
     df.to_parquet(path, partition_cols=["date"], index=False)
 
@@ -56,4 +66,3 @@ if __name__ == "__main__":
     df = fetch_all()
     save_catalog(df)
     print(f"Saved {len(df)} rows")
-
